@@ -1,0 +1,119 @@
+1) setup javascript locally by downloading and installing node.js
+
+2) use fs/promises inbuilt into node and a thirdparty library pdf parse to test pdf parsing by extracting first 500 characters of each page of pdf 
+
+3) used incorrect syntax for pdfparse, had to refer to documentation through node_modules
+
+4)made the chunk.js file, chunking is necessary because embeddings and LLLMS work on pieces of text and its important to not bloat them with unnecessary irrelevant information. So we chunk them, however this is a risk because we can accidentally chunk sentences midway, which can mess up context. The fix is to overlap them, meaning chunk 2 will start with the last 100 chars of chunk 1, and chunk 3 will start with the last 100 chars of chunk 2, and so on.
+
+5) some problems with this: the code still doesn't know what its slicing, so it slices words mid way. This makes me realize and acknowledge why smarter versions like RecursiveCharacterTextSplitter of LangChain cut in order of paragraph to sentence to word to boundaries first, and resort to character cuts last. 
+
+6) another problem is data bleeds into chunks creating this weird mess of uncontextualized data. for example say a chunk contains text from "introduction" and then also gets text from product overview, This will all get embedded into one vector and will become ambiguous.
+
+7) I set up an Open AI account and made a API key
+
+8)installed OpenAISDK 
+
+9)brushed up on what embedding is: Embedding is a vector (list of float nums) which essentially represents the meaning of a piece of text. a neural network produces it and it labels semantically similar text close to that vector, and text that isn't semantically labelled is far away. texts that are semantically similar are close to each other in the vector space, and they are given a value from -1 to 1 using cosine. 0 means unrelated, 1 means same meaning, and -1 is opposite. 
+
+10) ran the first embedding call:
+   --> chunk 0 and chunk 1 had a 0.27 score, which is shocking cause they literally share a 100 characters. the reason is the document is a test sample pdf i took from sample-files.com, it is literally gibberish. which actually shows me something really cool, embeddings are only as good as the meaningfulness of text. While that might sound obvious but the hidden lesson in there is that it will mislead you if you try to judge retrieval quality from it. 
+
+11) reran it with an actual test pdf, an irs employers tax guide 2026, 59 pages worth. 
+
+12) this file produced 761 chunks which is alot and would call the api each time which is time consuming, so we will do it in batches (grouping chunks together)
+
+13) batching shortened our API calls to 8 instead of the full 761, thats 95% fewer trips 
+
+14) created Pinecone account and got a free api key. Pinecone is a vector database that indexes vectors so we can find the nearest one fast without brute force comparing a similarity against every single one of the 761 vectors. 
+
+15) installed pinecone.sdk 
+
+16) all 761 vectors have been put into pinecone, now we will test it by asking a question about a specific distinct topic in the document - tips reporting (section 6 in the table of contents of the pdf) 
+
+17) Question: "How do employees report tip income to their employer?"
+
+#1  score=0.6507 — "the report covers...total of tips received during the month..."
+#2  score=0.6504 — "tips you paid over to the employee for charge customers..."
+#3  score=0.6200 — "6. Tips / Cash tips your employee receives from customers..."
+#4  score=0.6135 — "...tips are still generally subject to...social security tax..."
+#5  score=0.5984 — "...tips may be allocated by one of three methods..."
+
+all these were genuinely about tip reporting. 
+
+18) now we will move to generation where we will give the matches to an LLM and it will write an actual answer along side telling us which chunk/section it came from instead of printing raw chunks
+
+19) tested the ai:
+
+Question: How do employees report tip income to their employer?
+
+Answer:
+Employees must report cash tips to their employer by the 10th of the month after the month the tips are received. The report should include tips paid over to the employee for charge customers, tips the employee received directly from customers, and tips received from other employees under any tip-sharing arrangement. If the employer does not provide a specific method for reporting tips, employees must report them in some manner (p. 22).
+
+--- retrieved sources ---
+[1] p.22  score=0.6505
+[2] p.22  score=0.6502
+[3] p.22  score=0.6197
+[4] p.2  score=0.6135
+[5] p.23  score=0.5984
+
+
+also tested whether it stays within the bounds of the data it was given and doesn't hallucinate:
+
+Question: What is the capital of France?
+
+Answer:
+I don't have enough information in the provided document to answer that.
+
+--- retrieved sources ---
+[1] p.50  score=0.1743
+[2] p.36  score=0.1623
+[3] p.12  score=0.1582
+[4] p.56  score=0.1532
+[5] p.32  score=0.1506
+
+
+
+20) built a small set of questions with answers already pre known to test the retrieval accuracy of the system 
+Hit Rate@1: 70% (7/10)
+Hit Rate@3: 100% (10/10)
+Hit Rate@5: 100% (10/10)
+
+
+21) Now we implement the actual ReAct pattern and create an agentic loop where instead of us deciding to retrieve once and manually hand chunks to the model, we give the model a tool and let it decide for itself and how many times it has to call before answering. 
+
+22) uestion: How do employees report tip income to their employer?
+
+  [iteration 1] calling search_document({ query: "reporting tip income to employer" })
+
+Answer (after 2 iteration(s)):
+Employees report tip income to their employer by providing a statement that includes the following information:
+
+- The employee’s name, address, and Social Security Number (SSN).
+- The employer's name and address.
+- The month and year (or the beginning and ending dates if the report covers a period of less than one calendar month).
+- The total amount of tips received during that month or period.
+
+This report must be signed and dated by the employee. If the employer does not provide a specific method for reporting tips, such as an electronic tip reporting system, employees must submit this statement directly (p. 22). 
+
+Additionally, employees must report cash tips to their employer by the 10th of the month following the month in which the tips were received. This includes tips received directly from customers as well as tips received from other employees under any tip-sharing arrangement. No report is required for months when tips are less than $20 (p. 22).
+
+--> it correctly cited to page 22
+
+we test the ReAct loop by giving it a two part question: 
+
+Question: What is the FUTA tax rate, and separately, what are the rules for employing family members?
+
+  [iteration 1] calling search_document({ query: "FUTA tax rate" })
+  [iteration 1] calling search_document({ query: "employing family members" })
+
+Answer (after 2 iteration(s)):
+The FUTA (Federal Unemployment Tax Act) tax rate is generally 6.0% on the first $7,000 of wages paid to each employee. However, you can take a credit against your FUTA tax for amounts paid into state unemployment funds, which may reduce the effective FUTA tax rate to 0.6% if you qualify for the maximum credit of 5.4% (p. 44).
+
+Regarding the rules for employing family members:
+1. **Child employed by parent**: Payments for the services of a child under age 18 who works for their parent in a trade or business are not subject to social security and Medicare taxes. This exemption applies until the child turns 18, or 21 for domestic service.
+2. **Parent employed by child**: Payments for the services of a parent in their child's trade or business are subject to income tax withholding and social security and Medicare taxes.
+3. **Spouse employed by spouse**: Payments for the services of a spouse in their spouse's business are also subject to income tax withholding and social security and Medicare taxes (p. 48).
+
+
+also had to give the model a hard cap of 5 iterations so it doesn't stay looping and keeps calling tools without ever committing, its necessary for any agentic system. 

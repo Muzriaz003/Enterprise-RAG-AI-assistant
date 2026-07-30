@@ -1,0 +1,23 @@
+{
+  "name": "enterprise-rag-assistant",
+  "version": "1.0.0",
+  "main": "index.js",
+  "scripts": {
+    "ingest": "node src/store.js",
+    "ask": "node src/generate.js",
+    "agent": "node src/agent.js",
+    "evaluate": "node src/evaluate.js",
+    "search": "node src/query.js"
+  },
+  "keywords": ["rag", "retrieval-augmented-generation", "openai", "pinecone", "agentic-ai"],
+  "author": "",
+  "license": "ISC",
+  "description": "A Retrieval-Augmented Generation assistant over PDF documents, with a custom agentic ReAct tool-calling loop.",
+  "type": "module",
+  "dependencies": {
+    "@pinecone-database/pinecone": "^8.1.0",
+    "dotenv": "^17.4.2",
+    "openai": "^7.2.0",
+    "pdf-parse": "^2.4.5"
+  }
+}
